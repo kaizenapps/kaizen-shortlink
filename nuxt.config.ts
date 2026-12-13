@@ -1,55 +1,70 @@
+import { randomBytes } from 'node:crypto'
 import process from 'node:process'
 import tailwindcss from '@tailwindcss/vite'
 import { currentLocales } from './i18n/i18n'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
-  extends: ['./layers/dashboard'],
+  ssr: false,
   modules: [
     '@nuxtjs/color-mode',
     '@nuxtjs/i18n',
     '@nuxt/eslint',
     '@pinia/nuxt',
-    '@vueuse/motion/nuxt',
     'shadcn-nuxt',
   ],
-  devtools: { enabled: true },
   css: ['@/assets/css/tailwind.css'],
-  colorMode: {
-    classSuffix: '',
-  },
   runtimeConfig: {
-    siteToken: process.env.NUXT_SITE_TOKEN || crypto.randomUUID(),
+    outboundTrustedOrigins: '',
+    siteToken: process.env.NUXT_SITE_TOKEN || randomBytes(32).toString('base64url'),
+    cfAccessTeamDomain: '',
+    cfAccessAud: '',
+    adminEmails: '',
     redirectStatusCode: '301',
     linkCacheTtl: 60,
     redirectWithQuery: false,
+    redirectNoStore: false,
+    // Deprecated NUXT_HOME_URL alias; kept so pre-public deployments keep redirecting `/`.
     homeURL: '',
     cfAccountId: '',
     cfApiToken: '',
     dataset: 'sink',
     aiModel: '@cf/qwen/qwen3-30b-a3b-fp8',
-    aiPrompt: `You are a URL shortening assistant, please shorten the URL provided by the user into a SLUG. The SLUG information should be derived from the URL and page content (if provided). Do not make any assumptions beyond the given information. A SLUG is human-readable and should not exceed three words and can be validated using regular expressions {slugRegex} . Only the best one is returned, the format must be JSON reference {"slug": "example-slug"}`,
+    aiPrompt: `You are a URL shortening assistant, please shorten the URL provided by the user into a SLUG. The SLUG information should be derived from the URL. Do not make any assumptions beyond the given information. A SLUG is human-readable and should not exceed three words and can be validated using regular expressions {slugRegex} . Only the best one is returned, the format must be JSON reference {"slug": "example-slug"}`,
+    aiOgPrompt: `You are an OpenGraph metadata assistant. Use the supplied URL to generate a title and description for an OpenGraph preview. Do not make any assumptions beyond the given information. Only the best one is returned, the format must be JSON reference {"title": "Example Title", "description": "Example description that summarizes the page accurately."}`,
     caseSensitive: false,
+    importRequestLimit: 100,
     listQueryLimit: 500,
     disableBotAccessLog: false,
     disableAutoBackup: false,
+    disableOg: false,
+    expiredLinkRetentionDays: '',
     notFoundRedirect: '',
     safeBrowsingDoh: '', // Set to DoH URL to enable auto-detection, e.g. https://family.cloudflare-dns.com/dns-query
+    webhookUrl: '',
+    webhookSecret: '',
     public: {
       previewMode: '',
       slugDefaultLength: '6',
       kvBatchLimit: '50',
+      maxUrlLength: '16384',
+      homeURL: process.env.NUXT_HOME_URL || '',
+      domains: '',
+      linkProxyEnabled: false,
     },
   },
   routeRules: {
-    '/': {
-      prerender: true,
+    '/dashboard': {
+      redirect: '/dashboard/links',
     },
     '/api/**': {
       cors: process.env.NUXT_API_CORS === 'true',
     },
+    '/_docs/**': {
+      headers: { 'X-Robots-Tag': 'noindex, follow' },
+    },
     '/sphere.bin': {
-      headers: { 'Cache-Control': 'public, max-age=2592000, immutable' },
+      headers: { 'Cache-Control': 'public, max-age=0, must-revalidate' },
     },
     '/*.json': {
       headers: { 'Cache-Control': 'public, max-age=2592000, immutable' },
@@ -68,9 +83,9 @@ export default defineNuxtConfig({
       },
     },
   },
-  compatibilityDate: 'latest',
+  compatibilityDate: '2026-07-13',
   nitro: {
-    preset: !import.meta.env.CI ? 'cloudflare-module' : undefined,
+    preset: import.meta.env.CF_PAGES !== '1' ? 'cloudflare-module' : undefined,
     experimental: {
       openAPI: true,
     },
@@ -79,7 +94,7 @@ export default defineNuxtConfig({
       production: 'runtime',
       meta: {
         title: 'Sink API',
-        description: 'A Simple / Speedy / Secure Link Shortener with Analytics, 100% run on Cloudflare.',
+        description: 'A Simple / Speedy / Secure Link Shortener with Analytics, 100% run on Cloudflare.\n\n[Return to this Sink instance](/) · [Read the documentation](https://docs.sink.cool)',
       },
       route: '/_docs/openapi.json',
       ui: {
@@ -96,8 +111,32 @@ export default defineNuxtConfig({
     plugins: [
       tailwindcss(),
     ],
-    worker: {
-      format: 'es',
+    optimizeDeps: {
+      include: [
+        '@internationalized/date',
+        '@lucide/vue',
+        '@number-flow/vue',
+        '@tanstack/vue-form',
+        '@unovis/vue',
+        '@vue/devtools-core',
+        '@vue/devtools-kit',
+        '@vueuse/core',
+        'class-variance-authority',
+        'clsx',
+        'd3-geo',
+        'd3-scale',
+        'nanoid',
+        'qr-code-styling', // CJS
+        'reka-ui',
+        'reka-ui/date',
+        'tailwind-merge',
+        'twgl.js',
+        'vaul-vue',
+        'virtua/vue',
+        'vue-sonner',
+        'vue3-simple-icons',
+        'zod',
+      ],
     },
   },
   eslint: {
@@ -121,14 +160,6 @@ export default defineNuxtConfig({
     defaultLocale: 'en-US',
   },
   shadcn: {
-    /**
-     * Prefix for all the imported component
-     */
     prefix: '',
-    /**
-     * Directory that the component lives in.
-     * @default "./components/ui"
-     */
-    componentDir: './app/components/ui',
   },
 })

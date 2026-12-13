@@ -1,45 +1,39 @@
-import type { H3Event } from 'h3'
+import type { AnalyticsRow } from '../../utils/analytics-fields'
 import { QuerySchema } from '#shared/schemas/query'
-import { date2unix } from '@/utils/time'
 
-const { select } = SqlBricks
+function eventId(event: AnalyticsRow): string {
+  const keys = Object.keys(event) as (keyof AnalyticsRow)[]
+  const source = keys.sort().map(key => `${key}\0${event[key]}`).join('\x01')
+  let first = 0x811C9DC5
+  let second = 0x9E3779B9
 
-function query2sql(query: Query, event: H3Event): string {
-  const filter = query2filter(query)
-  const { dataset } = useRuntimeConfig(event)
-  const sql = select(`*`).from(dataset).where(filter).orderBy('timestamp DESC')
-  appendTimeFilter(sql, query)
-  return sql.toString()
+  for (let index = 0; index < source.length; index++) {
+    const code = source.charCodeAt(index)
+    first = Math.imul(first ^ code, 0x01000193)
+    second = Math.imul(second ^ code, 0x85EBCA6B)
+  }
+
+  return `wae_${(first >>> 0).toString(36)}${(second >>> 0).toString(36)}`
 }
 
-interface WAEEvents {
-  [key: string]: string
-}
-
-function events2logs(events: WAEEvents[]) {
+function toAccessEvents(events: AnalyticsRow[]) {
+  const occurrences = new Map<string, number>()
   return events.map((event) => {
-    const blobs = Array.from({ length: Object.keys(blobsMap).length }).fill(0).reduce<string[]>((_, _c, i) => {
-      _.push(event[`blob${i + 1}`] ?? '')
-      return _
-    }, [])
-    const doubles = Array.from({ length: Object.keys(doublesMap).length }).fill(0).reduce<number[]>((_, _c, i) => {
-      _.push(+(event[`double${i + 1}`] ?? 0))
-      return _
-    }, [])
+    const baseId = eventId(event)
+    const occurrence = occurrences.get(baseId) ?? 0
+    occurrences.set(baseId, occurrence + 1)
     return {
-      ...blobs2logs(blobs),
-      ...doubles2logs(doubles),
+      ...readAccessLog(event),
       ip: undefined,
-      id: crypto.randomUUID(),
-      timestamp: date2unix(new Date(`${event.timestamp}Z`)),
+      id: `${baseId}_${occurrence}`,
+      timestamp: Math.floor(new Date(`${event.timestamp}Z`).getTime() / 1000),
     }
   })
 }
 
 export default eventHandler(async (event) => {
   const query = await getValidatedQuery(event, QuerySchema.parse)
-  const sql = query2sql(query, event)
 
-  const logs = await useWAE(event, sql) as { data: WAEEvents[] }
-  return events2logs(logs?.data || [])
+  const { data } = await useWAE(event, await buildEventsQuery(query, event))
+  return toAccessEvents(data)
 })

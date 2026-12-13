@@ -1,5 +1,4 @@
-import { LinkSchema } from '#shared/schemas/link'
-import { z } from 'zod'
+import { DeleteLinkSchema } from '#shared/schemas/link'
 
 defineRouteMeta({
   openAPI: {
@@ -14,6 +13,7 @@ defineRouteMeta({
             required: ['slug'],
             properties: {
               slug: { type: 'string', description: 'The slug of the link to delete' },
+              deleteAssets: { type: 'boolean', default: false, description: 'Also delete uploaded R2 images under this slug' },
             },
           },
         },
@@ -22,19 +22,8 @@ defineRouteMeta({
   },
 })
 
-const DeleteSchema = z.object({
-  slug: LinkSchema.shape.slug.removeDefault().min(1),
-})
-
 export default eventHandler(async (event) => {
-  const { previewMode } = useRuntimeConfig(event).public
-  if (previewMode) {
-    throw createError({
-      status: 403,
-      statusText: 'Preview mode cannot delete links.',
-    })
-  }
-
-  const { slug } = await readValidatedBody(event, DeleteSchema.parse)
-  await deleteLink(event, slug)
+  assertLinkWritesAllowed(event, 'delete')
+  const { slug, deleteAssets } = await readValidatedBody(event, DeleteLinkSchema.parse)
+  await removeLink(event, slug, { deleteAssets })
 })

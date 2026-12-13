@@ -6,16 +6,15 @@ defineRouteMeta({
 })
 
 export default eventHandler(async (event) => {
-  const env = event.context.cloudflare.env
+  if (!isAdmin(event))
+    throw createError({ status: 403, statusText: 'Forbidden' })
 
-  if (!env.R2) {
-    throw createError({
-      status: 500,
-      message: 'R2 binding not configured',
-    })
-  }
-
-  await backupKVToR2(env, true)
+  const env = requireCloudflareEnv(event)
+  const result = await backupLinksToR2(env, true)
+  if (!result.completed && result.reason === 'migration-incomplete')
+    throw createError({ status: 423, statusText: 'Link migration is required' })
+  if (!result.completed)
+    requireR2Bucket(env)
 
   return {
     success: true,

@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kaizen-shortlink-v2",
+  "account_id": "f19d27cc74917ce2597bf6b423f94aff",
   "main": ".output/server/index.mjs",
   "assets": {
     "binding": "ASSETS",
@@ -25,27 +26,44 @@
     "binding": "AI",
     "remote": true
   },
+  "analytics": {
+    "binding": "ANALYTICS_SQL",
+    "remote": true
+  },
+  // Values marked with DEPLOY_* below are placeholders for local/dev.
+  // CLI deploy (pnpm deploy:worker / deploy:config) rewrites them into gitignored wrangler.deploy.jsonc.
+  // Prefer setting DEPLOY_* in .env or Workers Builds / Pages variables — do not hardcode production IDs here.
   "analytics_engine_datasets": [
     {
       "binding": "ANALYTICS",
-      "dataset": "shortlinks"
+      "dataset": "shortlinks" // Override with DEPLOY_ANALYTICS_DATASET (default: sink). Keep in sync with NUXT_DATASET at runtime.
     }
   ],
   "kv_namespaces": [
     {
       "binding": "KV",
-"preview_id": "34dfc15166494853b8de429c1981fc0c",
-"id": "34dfc15166494853b8de429c1981fc0c"
+      "preview_id": "34dfc15166494853b8de429c1981fc0c", // Override with DEPLOY_KV_PREVIEW_NAMESPACE_ID (falls back to DEPLOY_KV_NAMESPACE_ID)
+      "id": "34dfc15166494853b8de429c1981fc0c" // Override with DEPLOY_KV_NAMESPACE_ID
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kaizen-shortlink", // Override with DEPLOY_D1_DATABASE_NAME (default: sink)
+      "database_id": "d7058c64-66ae-4653-9043-7ee21e922c53", // Override with DEPLOY_D1_DATABASE_ID (required for CLI deploy)
+      "migrations_dir": "drizzle"
     }
   ],
   "r2_buckets": [
     {
       "binding": "R2",
-      "preview_bucket_name": "sink",
-      "bucket_name": "kaizen-shortlinks-sink"
+      // preview_bucket_name: DEPLOY_R2_PREVIEW_BUCKET_NAME (falls back to DEPLOY_R2_BUCKET_NAME)
+      // omit DEPLOY_R2_BUCKET_NAME to drop R2 from generated deploy config
+      "preview_bucket_name": "kaizen-shortlinks-sink",
+      "bucket_name": "kaizen-shortlinks-sink" // Override with DEPLOY_R2_BUCKET_NAME
     }
   ],
   "triggers": {
-    "crons": ["0 0 * * *"]
+    "crons": ["0 0 * * *"] // Run backup task daily at 00:00 UTC
   }
 }

@@ -1,6 +1,7 @@
 import type { ImportResult } from '#shared/schemas/import'
 import { ImportDataSchema } from '#shared/schemas/import'
 import { nanoid } from '#shared/schemas/link'
+import { normalizeDomain } from '#shared/utils/domain'
 
 defineRouteMeta({
   openAPI: {
@@ -8,53 +9,27 @@ defineRouteMeta({
     security: [{ bearerAuth: [] }],
     requestBody: {
       required: true,
-      content: {
-        'application/json': {
-          schema: {
-            type: 'object',
-            required: ['version', 'links'],
-            properties: {
-              version: { type: 'string', description: 'Export format version' },
-              exportedAt: { type: 'string', description: 'Export timestamp (ISO 8601)' },
-              count: { type: 'integer', description: 'Number of links in export' },
-              links: {
-                type: 'array',
-                description: 'Array of links to import',
-                items: {
-                  type: 'object',
-                  required: ['url', 'slug'],
-                  properties: {
-                    id: { type: 'string', description: 'Link ID (auto-generated if not provided)' },
-                    url: { type: 'string', description: 'The target URL' },
-                    slug: { type: 'string', description: 'The slug for the short link' },
-                    comment: { type: 'string', description: 'Optional comment' },
-                    createdAt: { type: 'integer', description: 'Creation timestamp (unix seconds)' },
-                    updatedAt: { type: 'integer', description: 'Last update timestamp (unix seconds)' },
-                    expiration: { type: 'integer', description: 'Expiration timestamp (unix seconds)' },
-                    title: { type: 'string', description: 'Custom title for link preview' },
-                    description: { type: 'string', description: 'Custom description for link preview' },
-                    image: { type: 'string', description: 'Custom image for link preview' },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
+      content: { 'application/json': {} },
     },
   },
 })
 
+// h3 errors carry their text in `statusMessage` while `message` stays empty.
+function describeImportError(error: unknown): string {
+  if (!(error instanceof Error))
+    return 'Unknown error'
+  return error.message || (error as { statusMessage?: string }).statusMessage || 'Unknown error'
+}
+
 export default eventHandler(async (event) => {
-  const kvBatchLimit = useRuntimeConfig(event).public.kvBatchLimit as string
-  const maxLinks = Math.floor(+kvBatchLimit / 2)
+  assertLinkWritesAllowed(event, 'import')
 
   const importData = await readValidatedBody(event, ImportDataSchema.parse)
-
-  if (importData.links.length > maxLinks) {
+  const { importRequestLimit } = useRuntimeConfig(event)
+  if (importData.links.length > importRequestLimit) {
     throw createError({
       status: 400,
-      statusText: `Too many links. Maximum ${maxLinks} links per request.`,
+      statusText: `Too many links. Maximum ${importRequestLimit} links per request.`,
     })
   }
 
@@ -67,56 +42,57 @@ export default eventHandler(async (event) => {
     failedItems: [],
   }
 
-  for (let i = 0; i < importData.links.length; i++) {
-    const linkData = importData.links[i]
+  const chunkSize = 4
+  for (let offset = 0; offset < importData.links.length; offset += chunkSize) {
+    const chunk = importData.links.slice(offset, offset + chunkSize)
+    const prepared = await Promise.all(chunk.map(async (linkData, chunkIndex) => {
+      const index = offset + chunkIndex
 
-    if (!linkData) {
-      result.failed++
-      result.failedItems.push({
-        index: i,
-        slug: '',
-        url: '',
-        reason: 'Missing link data',
-      })
-      continue
-    }
+      try {
+        assertProxyPermission(event, linkData)
+        const slug = normalizeSlug(event, linkData.slug)
+        const now = Math.floor(Date.now() / 1000)
+        const domain = linkData.domain ? normalizeDomain(linkData.domain) : undefined
+        const link = {
+          ...linkData,
+          id: linkData.id || nanoid(10)(),
+          slug,
+          ...(domain ? { domain } : {}),
+          createdAt: linkData.createdAt ?? now,
+          updatedAt: linkData.updatedAt ?? now,
+        }
+        if (link.password)
+          link.password = await normalizeLinkPasswordForStorage(link.password)
+        return { index, linkData, link }
+      }
+      catch (error) {
+        return { index, linkData, error }
+      }
+    }))
 
-    try {
-      const slug = normalizeSlug(event, linkData.slug)
-      const existingLink = await getLink(event, slug)
-
-      if (existingLink) {
-        result.skippedItems.push({ index: i, slug, url: linkData.url })
-        result.skipped++
+    const writable = prepared.filter(item => 'link' in item)
+    const writeResults = await createLinks(event, writable.map(item => item.link!))
+    let writeIndex = 0
+    for (const item of prepared) {
+      if ('error' in item) {
+        result.failed++
+        result.failedItems.push({ index: item.index, slug: item.linkData.slug, url: item.linkData.url, reason: describeImportError(item.error) })
         continue
       }
 
-      const now = Math.floor(Date.now() / 1000)
-      const link = {
-        id: linkData.id || nanoid(10)(),
-        url: linkData.url,
-        slug,
-        comment: linkData.comment,
-        createdAt: linkData.createdAt || now,
-        updatedAt: linkData.updatedAt || now,
-        expiration: linkData.expiration,
-        title: linkData.title,
-        description: linkData.description,
-        image: linkData.image,
+      const writeResult = writeResults[writeIndex++]!
+      if ('error' in writeResult) {
+        result.failed++
+        result.failedItems.push({ index: item.index, slug: item.link.slug, url: item.linkData.url, reason: describeImportError(writeResult.error) })
       }
-
-      await putLink(event, link)
-      result.successItems.push({ index: i, slug, url: linkData.url })
-      result.success++
-    }
-    catch (error) {
-      result.failed++
-      result.failedItems.push({
-        index: i,
-        slug: linkData.slug,
-        url: linkData.url,
-        reason: error instanceof Error ? error.message : 'Unknown error',
-      })
+      else if (!writeResult.created) {
+        result.skippedItems.push({ index: item.index, slug: item.link.slug, url: item.linkData.url })
+        result.skipped++
+      }
+      else {
+        result.successItems.push({ index: item.index, slug: item.link.slug, url: item.linkData.url })
+        result.success++
+      }
     }
   }
 

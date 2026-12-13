@@ -23,6 +23,8 @@ node_modules
 .env.*
 !.env.example
 .wrangler
+wrangler.deploy.jsonc
+/worker-configuration.d.ts
 site
 cache
 public/world.json
@@ -32,4 +34,10 @@ public/world.json
 .claude
 .opencode
 .agents
+skills
+!skills/sink
+
 opencode.json
+
+# Local deepwork session state
+.slim/deepwork/

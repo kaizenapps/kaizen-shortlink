@@ -1,18 +1,27 @@
-import type { Link } from '#shared/schemas/link'
 import type { DateValue } from '@internationalized/date'
 import type { AnyFieldApi } from '@tanstack/vue-form'
+import type { Link } from '#shared/schemas/link'
 
 export type { Link }
 
 export type LinkUpdateType = 'create' | 'edit' | 'delete'
 
+export interface LinkSearchItem {
+  slug: string
+  url: string
+  domain?: string
+  comment?: string
+  tags?: string[]
+}
+
 // Form data derived from Link, with DateValue for expiration and required strings for optional fields
-type LinkFormFields = Omit<Link, 'id' | 'createdAt' | 'updatedAt' | 'expiration'> & {
+type LinkFormFields = Omit<Link, 'id' | 'createdAt' | 'updatedAt' | 'expiration' | 'geo' | 'tags'> & {
   expiration: DateValue | undefined
+  geo: { country: string, url: string }[]
 }
 
 export type LinkFormData = {
-  [K in keyof LinkFormFields]-?: LinkFormFields[K] extends string | undefined ? string : LinkFormFields[K]
+  [K in keyof LinkFormFields]-?: [string] extends [NonNullable<LinkFormFields[K]>] ? string : LinkFormFields[K]
 }
 
 export type { AnyFieldApi }
@@ -24,3 +33,12 @@ export interface LinkListResponse {
 }
 
 export type LinkSortBy = 'newest' | 'oldest' | 'az' | 'za'
+export type LinkStatus = 'active' | 'expired' | 'all'
+
+/** Sentinel owner filter value meaning "links with no owner", admin-only. */
+export const UNASSIGNED_OWNER = '__unassigned__'
+
+export interface LinkOwner {
+  email: string | null
+  count: number
+}
